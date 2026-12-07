@@ -12,9 +12,9 @@ Colour and stone position are operator-marked. Angled mode uses a planar project
 
 ## Play a match
 
-Play six ends, then extra ends while tied. The scorecard stays in this browser after a reload. A frozen image and its marks last until you replace the frame or close the tab.
+This recreational match preset uses six ends, then extra ends while tied. The scorecard stays in this browser after a reload. A frozen image and its marks last until you replace the frame or close the tab.
 
-Mark only stones touching the house, including any biting its outer edge. The team nearest the button scores one point for each stone closer than the other team's nearest. Distances tied at the displayed tenth of a centimetre do not count toward either team's points. Confirm close measurements physically before recording. For an empty house, calibrate the frame and record a blank end.
+Mark only stones touching the house, including any biting its outer edge. The team nearest the button scores one point for each stone closer than the other team's nearest. Confirm close measurements physically and enter the skips’ agreed result before recording. Display rounding does not decide the end. For an empty house, calibrate the frame and record a blank end.
 
 **Record end** adds the result to the scoreboard. Expand **Scorecard** to undo the last end or start a fresh match.
 
@@ -31,3 +31,9 @@ Open **Live rink detection**, press **Start camera**, allow webcam access and se
 For a physical stone substitute, open **Empty rink target** on the screen, hold the camera fixed and select **Capture empty background** in the live view. Place a coloured tape roll flat against the display and click the coloured material in the video. Yellow shows changed pixels matching that hue and a box marks the largest qualifying blob. Remove the roll to check the box disappears. Recapture the background if the camera, lighting or displayed layout changes. The tape overlay is a debug estimate of the roll centre. The screen target offers simulated stone diameters of 20, 30 and 40 cm.
 
 Mark a stone within 20% of the calibration ring radius to play its team's **Good curl!** animation. This measures the finish position. The celebration is silent, dismissible and has a still version for reduced motion. Select **Preview good curl** in the debug rink to replay it without recording a shot.
+
+## Motion and scoring
+
+**Replay moving shot** shows two red stones and one blue stone. The live view reports movement and waits one second of visual stability before estimating who is lying shot. Keep the camera fixed, capture an empty background, mark four successive outer-ring quarter points and set the stone diameter as a percentage of the house diameter. For tape, select its team and sample the roll. Use equal-size stones. The detector uses visible colour regions and assumes their centres project to the ice. Objects obscuring each other, camera motion, shadows and raised handles can affect the estimate. Closely spaced and boundary decisions need physical verification.
+
+Under World Curling R12(b–f), at the completion of an end only stones in or touching the house can score. Each stone closer to the tee than any opposition stone earns one point. Skips or vice-skips agree the score. Disputed measures use the nearest part of each stone. If the comparison remains undecidable, a tie for first blanks the end and a tie for additional points leaves only the closer stones counting. The live estimate stays separate from the recorded match total. Record the agreed result in the measurement viewer after the end. [World Curling, 2026 rules, pp. 18–19](https://worldcurling.org/wp-content/uploads/2026/10/Rules-of-Curling-2026.pdf)

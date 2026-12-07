@@ -85,3 +85,31 @@ export function detectTape(frame,background,colour){
   });
   return {matches,roll};
 }
+
+// Equal-size red/blue stones against a fixed, empty house reference.
+export function findStones(frame,background,labels,radial,radiusFraction){
+  const {data,width,height}=frame, changed=new Uint8Array(labels.length);
+  for(let i=0;i<labels.length;i++){
+    const j=i*4;
+    if(labels[i]!==1 && labels[i]!==2)continue;
+    if(Math.max(...[0,1,2].map(k=>Math.abs(data[j+k]-background.data[j+k])))>32)changed[i]=labels[i];
+  }
+  const stones=[];
+  for(const [label,team] of [[1,'Blue'],[2,'Red']]){
+    for(const region of components(changed,width,height,label)){
+      const w=region.right-region.left+1,h=region.bottom-region.top+1;
+      if(region.count<20 || Math.min(w,h)<4 || region.count/(w*h)<.17 || w*h>width*height*.18)continue;
+      const d=radial(region);
+      if(d<=1+radiusFraction)stones.push({...region,team,cm:d});
+    }
+  }
+  return stones;
+}
+export function frameMotion(a,b){
+  if(!a || a.width!==b.width || a.height!==b.height)return true;
+  let changed=0;
+  for(let j=0;j<b.data.length;j+=8){
+    if(Math.max(Math.abs(a.data[j]-b.data[j]),Math.abs(a.data[j+1]-b.data[j+1]),Math.abs(a.data[j+2]-b.data[j+2]))>26)changed++;
+  }
+  return changed>Math.max(7,b.width*b.height*.00023);
+}

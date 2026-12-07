@@ -3,16 +3,32 @@
 <style>
 *{box-sizing:border-box}body{margin:auto;max-width:1100px;padding:20px;background:#eef3f5;color:#172d3a;font:16px/1.4 system-ui}h1{font-size:clamp(28px,5vw,48px);letter-spacing:-.04em;margin:8px 0}nav,.controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px}button,select{font:inherit;padding:8px}canvas{display:block;width:100%;background:#172d3a;border-radius:8px}output{display:block;margin:12px 0;font-weight:bold}summary{cursor:pointer;margin:12px 0}details canvas{max-width:550px}
 </style></head><body><nav><a href="./">Measurement viewer</a><a href="target.html" target="_blank" rel="noopener">Open camera target</a></nav><h1>Live rink detection</h1><p>Keep the red inner ring, pale middle band and blue outer ring in frame. A green outline follows the detected rim.</p>
-<div class="controls"><label>Camera <select id="device"><option value="">Default camera</option></select></label><button id="start">Start camera</button><button id="stop" disabled>Stop camera</button><button id="demo">Try sample frame</button></div>
-<section><h2>Tape roll test</h2><p>Keep the camera and target still. Capture the background with the roll removed, place the roll against the screen, then click its coloured tape in the live image.</p><button id="background" disabled>Capture empty background</button> <a href="target.html?empty" target="_blank" rel="noopener">Empty rink target</a><output id="tapeState">Start the camera to test a roll.</output></section>
+<div class="controls"><label>Camera <select id="device"><option value="">Default camera</option></select></label><button id="start">Start camera</button><button id="stop" disabled>Stop camera</button><button id="demo">Replay moving shot</button></div>
+<section><h2>Tape roll test</h2><p>Keep the camera and target still. Capture the background with the roll removed, place the roll against the screen, then click its coloured tape in the live image.</p><button id="background" disabled>Capture empty background</button> <a href="target.html?empty" target="_blank" rel="noopener">Empty rink target</a><label>Tape team <select id="tapeTeam"><option>Red</option><option>Blue</option></select></label><output id="tapeState">Start the camera to test a roll.</output></section>
+<section><h2>Current score</h2><output id="total"></output><output id="lying">Waiting for rink</output>
+<button id="calibrate" disabled>Mark four outer-ring points</button> <label>Stone diameter (% of house diameter) <input id="ratio" type="number" min="1" max="50" value="15" style="width:5em"></label>
+<p id="guide">Capture the empty background, then mark four successive quarter-turn points on the outer ring.</p></section>
 <output id="state" role="status">Start your webcam or try the sample frame.</output><video hidden muted playsinline></video><canvas id="view" width="480" height="270"></canvas>
 <details open><summary>Detection mask</summary><canvas id="mask" width="480" height="270"></canvas><p>Blue and red show matching pixels. Grey shows the pale band. Rim coverage counts radial scans that found the band followed by the rim.</p></details>
+<p>End scores are agreed after all deliveries. Measure disputed stones from the tee to the nearest part. <a href="https://worldcurling.org/wp-content/uploads/2026/10/Rules-of-Curling-2026.pdf">World Curling R12</a></p>
+<script src="scoring.js"></script>
 <script type="module">
-import {detectHouse,detectTape,chroma} from './vision.js';
+import {detectHouse,detectTape,chroma,findStones,frameMotion} from './vision.js';
 const el=id=>document.getElementById(id), video=document.querySelector('video');
 const view=el('view'), mask=el('mask'), ctx=view.getContext('2d',{willReadFrequently:true}), maskCtx=mask.getContext('2d');
 let stream=null, timer=0, revision=0;
 let raw=null, background=null, colour=null;
+let motionReference=null, calibration=[], picking=false, radial=null, quietSince=0, lastFrameTime=0;
+function totals(){
+  let red=0,blue=0;
+  try{
+    const saved=JSON.parse(localStorage.getItem('curling-viewer.match.v1') || '[]');
+    for(const end of saved){if(end.team==='Red')red+=end.points;if(end.team==='Blue')blue+=end.points;}
+  }catch{el('total').textContent='Match score unavailable';return;}
+  el('total').textContent='Recorded match · Red '+red+' — Blue '+blue;
+}
+totals();window.addEventListener('storage',totals);
+el('calibrate').onclick=()=>{calibration=[];radial=null;picking=true;el('guide').textContent='Tap outer-ring quarter-turn mark 1 of 4.';};
 el('background').onclick=()=>{
   if(!raw || !stream)return;
   background=raw;colour=null;
@@ -23,11 +39,22 @@ view.onclick=e=>{
   const rect=view.getBoundingClientRect();
   const x=Math.min(raw.width-1,Math.floor((e.clientX-rect.left)*raw.width/rect.width));
   const y=Math.min(raw.height-1,Math.floor((e.clientY-rect.top)*raw.height/rect.height));
+  if(picking){
+    calibration.push({x,y});
+    if(calibration.length===4){
+      radial=iceMap(calibration);picking=!radial;
+      if(!radial)calibration=[];
+    }
+    el('guide').textContent=radial?'Calibrated. Keep the camera fixed.':'Tap outer-ring quarter-turn mark '+(calibration.length+1)+' of 4.';
+    return;
+  }
   const i=4*(y*raw.width+x);
   colour=chroma(raw.data[i],raw.data[i+1],raw.data[i+2]);
   if(!colour)el('tapeState').textContent='Sample a more saturated patch of tape, away from glare and the centre hole.';
 };
 function reset(){
+  motionReference=null;quietSince=lastFrameTime=0;calibration=[];radial=null;picking=false;
+  el('lying').textContent='Waiting for rink';el('guide').textContent='Capture an empty background, then mark four quarter-turn positions.';el('calibrate').disabled=true;
   raw=background=colour=null;el('background').disabled=true;
   el('tapeState').textContent='Start the camera to test a roll.';
   revision++;clearTimeout(timer);if(stream) stream.getTracks().forEach(t=>t.stop());
@@ -41,7 +68,13 @@ function processFrame(source,label){
   view.height=mask.height=Math.round(480*height/Math.max(width,height));
   ctx.drawImage(source,0,0,view.width,view.height);
   const image=ctx.getImageData(0,0,view.width,view.height);
-  raw=image;
+  const now=performance.now();
+  const moving=frameMotion(motionReference,image);
+  if(moving)motionReference=image;
+  if(moving || !quietSince || now-lastFrameTime>750)quietSince=now;
+  lastFrameTime=now;
+  const stopped=now-quietSince>=1000;
+  raw=image;el('calibrate').disabled=!background || !stream;
   el('background').disabled=!stream;
   if(stream && !background)el('tapeState').textContent='Remove the roll and capture the empty background.';
   const tape=background && colour ? detectTape(raw,background,colour) : null;
@@ -67,6 +100,29 @@ function processFrame(source,label){
       c.beginPath();c.arc(roll.x,roll.y,3,0,2*Math.PI);c.stroke();
     }
   }
+  let situation=moving?'Movement detected':stopped?'Stopped':'Settling';
+  const fraction=el('ratio').valueAsNumber/100;
+  if(!house) situation+=' · house unavailable';
+  else if(!radial || !background) situation+=' · calibrate for score';
+  else if(!(fraction>=.01 && fraction<=.5)) situation+=' · enter stone diameter';
+  else if(stopped){
+    const stones=findStones(image,background,labels,radial,fraction);
+    const roll=tape?.roll;
+    if(roll){
+      const d=radial(roll);
+      const overlaps=stones.filter(s=>s.x>=roll.left-2 && s.x<=roll.right+2 && s.y>=roll.top-2 && s.y<=roll.bottom+2);
+      for(const s of overlaps)stones.splice(stones.indexOf(s),1);
+      if(d<=1+fraction)stones.push({...roll,team:el('tapeTeam').value,cm:d});
+    }
+    for(const stone of stones){
+      ctx.strokeStyle=stone.team==='Blue'?'#009fff':'#ff544f';ctx.lineWidth=2;
+      ctx.strokeRect(stone.left-2,stone.top-2,stone.right-stone.left+5,stone.bottom-stone.top+5);
+    }
+    const score=lyingScore(stones);
+    const close=stones.some(a=>Math.abs(a.cm-1-fraction)<.02 || stones.some(b=>a.team!==b.team && Math.abs(a.cm-b.cm)<.02));
+    situation+=' · '+(close?'Close call — measure':score.points?score.team+' lying '+score.points:'No counters detected');
+  }
+  if(el('lying').textContent!==situation)el('lying').textContent=situation;
   const message=label+' · '+(house?'House detected · rim coverage '+house.hits+'/64':'Searching for house');
   if(el('state').textContent!==message)el('state').textContent=message;
 }
@@ -101,7 +157,20 @@ async function sample(){
     await img.decode();if(current!==revision)return;
     const frame=document.createElement('canvas');frame.width=640;frame.height=360;
     const c=frame.getContext('2d');c.fillStyle='#ecf2f4';c.fillRect(0,0,640,360);c.transform(1,.12,.25,.58,68,38);c.drawImage(img,0,0);
-    processFrame(frame,'Sample frame');
+    processFrame(frame,'Demo');background=raw;
+    const pixel=(x,y)=>({x:.75*(68+x+.25*y),y:.75*(38+.12*x+.58*y)});
+    const r=400*100/230;
+    radial=iceMap([[200+r,200],[200,200+r],[200-r,200],[200,200-r]].map(([x,y])=>pixel(x,y)));
+    const startTime=performance.now();
+    function animate(){
+      if(current!==revision)return;
+      const t=Math.min(1,(performance.now()-startTime)/2200);
+      c.drawImage(img,0,0);
+      function stone(x,y,color){c.beginPath();c.arc(x,y,16,0,Math.PI*2);c.fillStyle=color;c.fill();}
+      stone(200,280,'#1454d2');stone(200,130,'#ef222d');stone(60+t*170,200+t*12,'#ef222d');
+      processFrame(frame,'Demo');if(performance.now()-startTime<4300)timer=setTimeout(animate,120);
+    }
+    animate();
   }catch{if(current===revision)el('state').textContent='Sample frame unavailable.';}
 }
 el('start').onclick=el('device').onchange=start;
