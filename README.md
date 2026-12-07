@@ -23,3 +23,7 @@ Mark only stones touching the house, including any biting its outer edge. The te
 Open **Open debug rink** or visit http://localhost:8000/?debug=1. Choose a scenario and click **Load frame**. In the default angled view, tap the four numbered ring marks in order and then the stone centres to compare your measurements with the listed reference distances, or use **Place reference marks** to exercise scoring and exports at the exact positions. The debug scorecard has separate browser storage.
 
 For an optical test with a real camera, open **Open camera target** on the display you want to film. Point the webcam at the flat house from an angle, freeze it in the viewer, enter the simulated 100 cm radius, and mark dots 1–4 followed by the stone centres. Leave the target visible during capture. The listed centimetres represent the simulated rink.
+
+## Live rink detection
+
+Open **Live rink detection**, press **Start camera**, allow webcam access and select the Logitech. The green contour comes from the current frame. The mask shows colour segmentation. The detector searches outward from red regions for a pale band followed by a blue rim. It needs most of the house in view and assumes this ring colour order. Rim coverage reports supporting directions out of 64. **Try sample frame** runs the same detector on a synthetic angled view. Use the measurement viewer for calibrated distances.
