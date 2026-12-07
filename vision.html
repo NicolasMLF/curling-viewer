@@ -4,14 +4,32 @@
 *{box-sizing:border-box}body{margin:auto;max-width:1100px;padding:20px;background:#eef3f5;color:#172d3a;font:16px/1.4 system-ui}h1{font-size:clamp(28px,5vw,48px);letter-spacing:-.04em;margin:8px 0}nav,.controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px}button,select{font:inherit;padding:8px}canvas{display:block;width:100%;background:#172d3a;border-radius:8px}output{display:block;margin:12px 0;font-weight:bold}summary{cursor:pointer;margin:12px 0}details canvas{max-width:550px}
 </style></head><body><nav><a href="./">Measurement viewer</a><a href="target.html" target="_blank" rel="noopener">Open camera target</a></nav><h1>Live rink detection</h1><p>Keep the red inner ring, pale middle band and blue outer ring in frame. A green outline follows the detected rim.</p>
 <div class="controls"><label>Camera <select id="device"><option value="">Default camera</option></select></label><button id="start">Start camera</button><button id="stop" disabled>Stop camera</button><button id="demo">Try sample frame</button></div>
+<section><h2>Tape roll test</h2><p>Keep the camera and target still. Capture the background with the roll removed, place the roll against the screen, then click its coloured tape in the live image.</p><button id="background" disabled>Capture empty background</button> <a href="target.html?empty" target="_blank" rel="noopener">Empty rink target</a><output id="tapeState">Start the camera to test a roll.</output></section>
 <output id="state" role="status">Start your webcam or try the sample frame.</output><video hidden muted playsinline></video><canvas id="view" width="480" height="270"></canvas>
 <details open><summary>Detection mask</summary><canvas id="mask" width="480" height="270"></canvas><p>Blue and red show matching pixels. Grey shows the pale band. Rim coverage counts radial scans that found the band followed by the rim.</p></details>
 <script type="module">
-import {detectHouse} from './vision.js';
+import {detectHouse,detectTape,chroma} from './vision.js';
 const el=id=>document.getElementById(id), video=document.querySelector('video');
 const view=el('view'), mask=el('mask'), ctx=view.getContext('2d',{willReadFrequently:true}), maskCtx=mask.getContext('2d');
 let stream=null, timer=0, revision=0;
+let raw=null, background=null, colour=null;
+el('background').onclick=()=>{
+  if(!raw || !stream)return;
+  background=raw;colour=null;
+  el('tapeState').textContent='Place the roll, then click its coloured tape in the live image.';
+};
+view.onclick=e=>{
+  if(!background || !raw)return;
+  const rect=view.getBoundingClientRect();
+  const x=Math.min(raw.width-1,Math.floor((e.clientX-rect.left)*raw.width/rect.width));
+  const y=Math.min(raw.height-1,Math.floor((e.clientY-rect.top)*raw.height/rect.height));
+  const i=4*(y*raw.width+x);
+  colour=chroma(raw.data[i],raw.data[i+1],raw.data[i+2]);
+  if(!colour)el('tapeState').textContent='Sample a more saturated patch of tape, away from glare and the centre hole.';
+};
 function reset(){
+  raw=background=colour=null;el('background').disabled=true;
+  el('tapeState').textContent='Start the camera to test a roll.';
   revision++;clearTimeout(timer);if(stream) stream.getTracks().forEach(t=>t.stop());
   stream=null;video.srcObject=null;el('stop').disabled=true;el('device').disabled=false;
   ctx.clearRect(0,0,view.width,view.height);maskCtx.clearRect(0,0,mask.width,mask.height);
@@ -23,13 +41,30 @@ function processFrame(source,label){
   view.height=mask.height=Math.round(480*height/Math.max(width,height));
   ctx.drawImage(source,0,0,view.width,view.height);
   const image=ctx.getImageData(0,0,view.width,view.height);
+  raw=image;
+  el('background').disabled=!stream;
+  if(stream && !background)el('tapeState').textContent='Remove the roll and capture the empty background.';
+  const tape=background && colour ? detectTape(raw,background,colour) : null;
   const {labels,house}=detectHouse(image);
   const colors=[[19,32,39],[45,146,241],[235,75,76],[140,151,156]];
-  for(let i=0;i<labels.length;i++) image.data.set(colors[labels[i]],4*i);
-  maskCtx.putImageData(image,0,0);
+  const segmented=maskCtx.createImageData(view.width,view.height);
+  for(let i=0;i<labels.length;i++){
+    segmented.data.set(tape?.matches[i]?[255,205,0]:colors[labels[i]],4*i);
+    segmented.data[4*i+3]=255;
+  }
+  maskCtx.putImageData(segmented,0,0);
   if(house){
     for(const c of [ctx,maskCtx]){
       c.beginPath();house.edges.forEach(({x,y},i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.closePath();c.strokeStyle='#73ff5d';c.lineWidth=2;c.stroke();
+    }
+  }
+  if(tape){
+    const roll=tape.roll;
+    el('tapeState').textContent=roll?'Tape candidate detected · yellow box and centre':'Searching for sampled tape';
+    if(roll)for(const c of [ctx,maskCtx]){
+      c.strokeStyle='#ffcf00';c.lineWidth=2;
+      c.strokeRect(roll.left-2,roll.top-2,roll.right-roll.left+5,roll.bottom-roll.top+5);
+      c.beginPath();c.arc(roll.x,roll.y,3,0,2*Math.PI);c.stroke();
     }
   }
   const message=label+' · '+(house?'House detected · rim coverage '+house.hits+'/64':'Searching for house');

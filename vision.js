@@ -8,25 +8,7 @@ export function detectHouse(image) {
     else if (r-g > 22 && r-b > 18 && r > g*1.18) labels[i] = 2;
     else if (Math.min(r,g,b)>88 && Math.max(r,g,b)-Math.min(r,g,b)<47) labels[i] = 3;
   }
-  const seen = new Uint8Array(labels.length);
-  const queue = new Int32Array(labels.length);
-  const regions = [];
-  for (let i=0; i<labels.length; i++) {
-    if (seen[i] || labels[i]!==2) continue;
-    let count=1, sx=0, sy=0;
-    queue[0]=i; seen[i]=1;
-    for(let j=0;j<count;j++){
-      const p=queue[j], x=p%width, y=Math.floor(p/width);
-      sx+=x; sy+=y;
-      for(const n of [x>0?p-1:-1,x+1<width?p+1:-1,p-width,p+width]){
-        if(n>=0 && n<labels.length && labels[n]===2 && !seen[n]){
-          seen[n]=1; queue[count++]=n;
-        }
-      }
-    }
-    if(count>=12) regions.push({x:sx/count,y:sy/count,count});
-  }
-  regions.sort((a,b)=>b.count-a.count);
+  const regions=components(labels,width,height,2);
   let best=null;
   for(const seed of regions.slice(0,8)){
     const edges=[];
@@ -54,4 +36,52 @@ export function detectHouse(image) {
     if(hits>=48 && largestGap<=8 && (!best || hits>best.hits)) best={edges:edges.filter(Boolean),hits};
   }
   return {labels,house:best};
+}
+
+function components(labels,width,height,wanted){
+  const seen = new Uint8Array(labels.length);
+  const queue = new Int32Array(labels.length);
+  const regions = [];
+  for (let i=0; i<labels.length; i++) {
+    if (seen[i] || labels[i]!==wanted) continue;
+    let count=1, sx=0, sy=0, left=width, top=height, right=0, bottom=0;
+    queue[0]=i; seen[i]=1;
+    for(let j=0;j<count;j++){
+      const p=queue[j], x=p%width, y=Math.floor(p/width);
+      sx+=x; sy+=y; left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+      for(const n of [x>0?p-1:-1,x+1<width?p+1:-1,p-width,p+width]){
+        if(n>=0 && n<labels.length && labels[n]===wanted && !seen[n]){
+          seen[n]=1; queue[count++]=n;
+        }
+      }
+    }
+    if(count>=12) regions.push({x:sx/count,y:sy/count,count,left,right,top,bottom});
+  }
+  regions.sort((a,b)=>b.count-a.count);
+  return regions;
+}
+
+// Compare hue by the direction of the RGB vector after removing brightness.
+export function chroma(r,g,b){
+  const mean=(r+g+b)/3;
+  const length=Math.hypot(r-mean,g-mean,b-mean);
+  if(length<18) return null;
+  return [(r-mean)/length,(g-mean)/length,(b-mean)/length];
+}
+export function detectTape(frame,background,colour){
+  const {width,height,data}=frame;
+  const matches=new Uint8Array(width*height);
+  if(background.width!==width || background.height!==height)return {matches,roll:null};
+  for(let i=0;i<matches.length;i++){
+    const j=4*i,r=data[j],g=data[j+1],b=data[j+2];
+    if(Math.max(Math.abs(r-background.data[j]),Math.abs(g-background.data[j+1]),Math.abs(b-background.data[j+2]))<32)continue;
+    const axis=chroma(r,g,b);
+    if(axis && axis[0]*colour[0]+axis[1]*colour[1]+axis[2]*colour[2]>.91)matches[i]=1;
+  }
+  const roll=components(matches,width,height,1).find(region=>{
+    const w=region.right-region.left+1,h=region.bottom-region.top+1;
+    return Math.min(w,h)>=4 && Math.min(w,h)/Math.max(w,h)>.19 && region.count>=24 &&
+      region.count/(w*h)>.12 && w*h<width*height*.28;
+  });
+  return {matches,roll};
 }

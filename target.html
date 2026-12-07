@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Curling camera target</title><style>
 *{box-sizing:border-box}body{margin:0;background:#f2f6f6;color:#172d3a;font:16px system-ui;min-height:100svh;display:flex;flex-direction:column}header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 18px}h1{font-size:1.1rem;margin:0}button,select{font:inherit;padding:5px}main{flex:1;display:grid;place-items:center}svg{display:block;width:min(96vw,75svh);height:auto}footer{text-align:center;padding:8px}svg text{font:bold 6px system-ui;fill:#142a36}
-</style></head><body><header><h1>Curling camera target</h1><label>End <select id="layout"><option>Red scores two</option><option>Blue scores two</option><option>Equal distances</option><option>Empty house</option></select></label><button id="full">Full screen</button></header>
+</style></head><body><header><h1>Curling camera target</h1><label>End <select id="layout"><option>Red scores two</option><option>Blue scores two</option><option>Equal distances</option><option>Empty house</option></select></label><label>Stone diameter <select id="size"><option>20</option><option selected>30</option><option>40</option></select> cm</label><button id="full">Full screen</button></header>
 <main><svg viewBox="-115 -115 230 230" role="img" aria-label="Flat curling house with four numbered calibration dots and coloured stones">
 <circle r="100" fill="#6498b7"/><circle r="68" fill="#f6f8f8"/><circle r="38" fill="#c86b6c"/><circle r="12" fill="#fff"/>
 <path d="M-100 0H100 M0 -100V100" stroke="#475966" stroke-width=".5"/>
@@ -19,8 +19,9 @@ function draw(){
   const stones=document.getElementById('stones');
   stones.replaceChildren();
   const layout=scenarios[document.getElementById('layout').selectedIndex];
+  const radius=Number(document.getElementById('size').value)/2;
   for(const [x,y,team] of layout){
-    for(const [radius,color] of [[6,'#273946'],[4.4,team==='Red'?'#d52631':'#1255c7'],[0.75,'white']]){
+    for(const [radius,color] of [[radius,'#273946'],[radius*.74,team==='Red'?'#d52631':'#1255c7'],[0.75,'white']]){
       const stone=document.createElementNS('http://www.w3.org/2000/svg','circle');
       for(const [key,value] of Object.entries({cx:x,cy:y,r:radius,fill:color})) stone.setAttribute(key,value);
       stones.append(stone);
@@ -28,7 +29,8 @@ function draw(){
   }
   document.getElementById('expected').textContent=layout.map(([x,y,team])=>team+' '+Math.hypot(x,y)+' cm').join(' · ') || 'No stones';
 }
-document.getElementById('layout').onchange=draw;
+if(new URLSearchParams(location.search).has('empty'))document.getElementById('layout').selectedIndex=3;
+document.getElementById('size').onchange=document.getElementById('layout').onchange=draw;
 const full=document.getElementById('full');
 full.hidden=!document.fullscreenEnabled;
 full.onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();

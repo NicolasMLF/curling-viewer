@@ -259,8 +259,8 @@ function loadDebug() {
   });
   for(const [x,y,team] of layout) {
     const p=debugPixel(x,y);
-    disc(surface,p.x,p.y,16,'#344750');
-    disc(surface,p.x,p.y,11,team==='Red'?'#de3738':'#2264d2');
+    disc(surface,p.x,p.y,30,'#344750');
+    disc(surface,p.x,p.y,22,team==='Red'?'#de3738':'#2264d2');
     disc(surface,p.x,p.y,2,'#fff');
   }
   frameId=crypto.randomUUID(); capturedAt=new Date().toISOString(); points.length=0;
