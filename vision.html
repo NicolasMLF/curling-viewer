@@ -1,20 +1,19 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Live rink detection</title>
-<style>
-*{box-sizing:border-box}body{margin:auto;max-width:1100px;padding:20px;background:#eef3f5;color:#172d3a;font:16px/1.4 system-ui}h1{font-size:clamp(28px,5vw,48px);letter-spacing:-.04em;margin:8px 0}nav,.controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px}button,select{font:inherit;padding:8px}canvas{display:block;width:100%;background:#172d3a;border-radius:8px}output{display:block;margin:12px 0;font-weight:bold}summary{cursor:pointer;margin:12px 0}details canvas{max-width:550px}
-.practice .camera-only,.practice #cameraControls,.practice #guide,.practice #calibrate,.practice #calibrate+label,.practice h1+p{display:none}
-#practicePanel{background:#142a3d;color:white;padding:12px 18px;border-radius:8px}
-#practicePanel strong{font-size:1.4rem}#party{width:min(720px,92vw);padding:0;border:0;background:#101936;color:white}#party button{margin:8px}
-</style></head><body><nav><a href="./">Measurement viewer</a><a href="target.html" target="_blank" rel="noopener">Open camera target</a></nav><h1>Live rink detection</h1><p>Keep the red inner ring, pale middle band and blue outer ring in frame. A green outline follows the detected rim.</p>
-<div class="controls" id="cameraControls"><label>Camera <select id="device"><option value="">Default camera</option></select></label><button id="start">Start camera</button><button id="stop" disabled>Stop camera</button><button id="demo">Replay moving shot</button></div>
-<section class="camera-only"><h2>Tape roll test</h2><p>Keep the camera and target still. Capture the background with the roll removed, place the roll against the screen, then click its coloured tape in the live image.</p><button id="background" disabled>Capture empty background</button> <a href="target.html?empty" target="_blank" rel="noopener">Empty rink target</a><label>Tape team <select id="tapeTeam"><option>Red</option><option>Blue</option></select></label><output id="tapeState">Start the camera to test a roll.</output></section>
-<section id="practicePanel" hidden><strong>One-shot practice end</strong><p>Blue has the closest stone. Red has the final delivery.</p><button id="throw">Replay practice end</button><output id="zone" aria-live="polite"></output></section>
-<section><h2>Current score</h2><output id="total"></output><output id="lying">Waiting for rink</output>
-<button id="calibrate" disabled>Mark four outer-ring points</button> <label>Stone diameter (% of house diameter) <input id="ratio" type="number" min="1" max="50" value="15" style="width:5em"></label>
-<p id="guide">Capture the empty background, then mark four successive quarter-turn points on the outer ring.</p></section>
-<output id="state" role="status">Start your webcam or try the sample frame.</output><video hidden muted playsinline></video><canvas id="view" width="480" height="270"></canvas>
-<details open><summary>Detection mask</summary><canvas id="mask" width="480" height="270"></canvas><p>Blue and red show matching pixels. Grey shows the pale band. Rim coverage counts radial scans that found the band followed by the rim.</p></details>
-<p>End scores are agreed after all deliveries. Measure disputed stones from the tee to the nearest part. <a href="https://worldcurling.org/wp-content/uploads/2026/10/Rules-of-Curling-2026.pdf">World Curling R12</a></p>
+<link rel="stylesheet" href="game.css"></head><body>
+<header><div class="brand"><canvas id="mascot" width="116" height="74" aria-hidden="true"></canvas><h1>Curling Club</h1></div><nav><a href="?game">Practice</a><a href="?live">Live camera</a><button id="full">Full screen</button></nav></header>
+<main><div class="board">
+<section class="arena"><div class="cap"><h2>House view</h2><span id="mode">Camera</span></div><div class="ice"><video hidden muted playsinline></video><canvas id="view" width="480" height="270"></canvas></div><output id="state" role="status">Waiting for rink</output></section>
+<aside><div class="cap"><h2>Scorecard</h2><span id="end">Match</span></div>
+<div class="team red"><span>Red</span><b id="r">0</b></div><div class="team blue"><span>Blue</span><b id="b">0</b></div><output id="total" class="small"></output>
+<output id="lying">Waiting for rink</output><ol id="ends"></ol>
+<div id="practicePanel" hidden><output id="zone" aria-live="polite"></output><button id="throw">↻ Replay practice end</button></div>
+<div id="cameraControls"><label>Camera <select id="device"><option value="">Default camera</option></select></label><button id="start">Start camera</button> <button id="stop" disabled>Stop camera</button><button id="demo">Replay moving shot</button></div>
+</aside></div>
+<details class="camera-only"><summary>Camera setup &amp; calibration</summary><p>Keep the whole house visible and the webcam fixed. Capture the empty rink, then mark four successive quarter-turn positions on the outer ring.</p><button id="background" disabled>Capture empty background</button> <button id="calibrate" disabled>Mark four outer-ring points</button> <label>Stone diameter (% of house diameter) <input id="ratio" type="number" min="1" max="50" value="15"></label><p id="guide"></p>
+<p>For a tape roll, place it on the screen after capture and click its colour in the video.</p><label>Tape team <select id="tapeTeam"><option>Red</option><option>Blue</option></select></label> <a href="target.html?empty" target="_blank" rel="noopener">Empty rink target</a><output id="tapeState"></output></details>
+<details><summary>Detection mask</summary><canvas id="mask" width="480" height="270"></canvas><p>Red and blue show matching pixels. Grey marks the pale band.</p></details>
+<footer><a href="./">Measurement viewer &amp; end recording</a><a href="https://worldcurling.org/wp-content/uploads/2026/10/Rules-of-Curling-2026.pdf">Curling rules</a></footer></main>
 <dialog id="party" aria-label="Good curl celebration"><canvas id="partyCanvas" width="720" height="360"></canvas><button id="dismiss">Continue</button></dialog>
 <script src="celebration.js"></script>
 <script src="scoring.js"></script>
@@ -26,11 +25,19 @@ let stream=null, timer=0, revision=0;
 let raw=null, background=null, colour=null;
 let motionReference=null, calibration=[], picking=false, radial=null, quietSince=0, lastFrameTime=0;
 const practice=new URLSearchParams(location.search).has('game');
+drawClubStone(el('mascot').getContext('2d'),58,43,'Red',1);
+el('full').hidden=!document.fullscreenEnabled;
+el('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();}catch{el('full').textContent='Use browser fullscreen';}};
+document.onfullscreenchange=()=>{el('full').textContent=document.fullscreenElement?'Exit full screen':'Full screen';};
+function showScore(red,blue,label,ends=[]){
+  el('r').textContent=red;el('b').textContent=blue;el('end').textContent=label;
+  el('ends').replaceChildren(...ends.map((e,i)=>{const li=document.createElement('li');li.textContent='End '+(i+1)+' · '+(e.points?e.team+' +'+e.points:'Blank');return li;}));
+}
 let awarded=false, partyFrame=0, partyTimer=0;
 if(practice){
   document.body.classList.add('practice');el('practicePanel').hidden=false;
-  document.title=document.querySelector('h1').textContent='Debug game';
-  document.querySelector('details').open=false;
+  document.title='Curling Club · Practice';el('mode').textContent='Practice';
+
 }
 function clearParty(){
   cancelAnimationFrame(partyFrame);clearTimeout(partyTimer);
@@ -38,7 +45,7 @@ function clearParty(){
 }
 el('dismiss').onclick=clearParty;
 function award(score,nearest){
-  awarded=true;
+  awarded=true;showScore(score.team==='Red'?score.points:0,score.team==='Blue'?score.points:0,'Final',[score]);
   el('total').textContent='Practice final · Red '+(score.team==='Red'?score.points:0)+' — Blue '+(score.team==='Blue'?score.points:0);
   el('zone').textContent='End complete · '+score.team+' scores '+score.points;
   if(nearest>.2)return;
@@ -53,11 +60,12 @@ function award(score,nearest){
   paint(start);partyTimer=setTimeout(clearParty,3200);
 }
 function totals(){
-  if(practice){if(!awarded)el('total').textContent='Practice score · Red 0 — Blue 0';return;}
+  if(practice){if(!awarded){showScore(0,0,'End 1');el('total').textContent='Practice score · Red 0 — Blue 0';}return;}
   let red=0,blue=0;
   try{
     const saved=JSON.parse(localStorage.getItem('curling-viewer.match.v1') || '[]');
     for(const end of saved){if(end.team==='Red')red+=end.points;if(end.team==='Blue')blue+=end.points;}
+    showScore(red,blue,saved.length>=6 && red!==blue?'Final':'End '+(saved.length+1),saved);
   }catch{el('total').textContent='Match score unavailable';return;}
   el('total').textContent='Recorded match · Red '+red+' — Blue '+blue;
 }
@@ -188,6 +196,29 @@ async function start(){
     next();
   }catch(error){if(current===revision){reset();el('state').textContent='Camera unavailable · '+error.name+'. Check browser camera permissions.';}}
 }
+// Paint the practice broadcast after analysing the unadorned camera fixture.
+function paintPractice(t){
+  ctx.save();ctx.scale(view.width/720,view.height/405);
+  ctx.fillStyle='#172047';ctx.fillRect(0,0,720,405);
+  for(let i=0;i<32;i++){
+    const x=(i*137+26)%720,y=(i*47+12)%153,r=2+i%4;
+    ctx.fillStyle=i%4?'#819ac9':'#ffe293';ctx.beginPath();
+    ctx.moveTo(x,y-r);ctx.lineTo(x+1,y-1);ctx.lineTo(x+r,y);ctx.lineTo(x+1,y+1);ctx.lineTo(x,y+r);ctx.lineTo(x-1,y+1);ctx.lineTo(x-r,y);ctx.lineTo(x-1,y-1);ctx.fill();
+  }
+  ctx.save();ctx.transform(1,.085,.24,.55,310,235);
+  ctx.fillStyle='#a8d4df';ctx.fillRect(-600,-210,1120,470);
+  ctx.fillStyle='#d7edf0';ctx.fillRect(-600,-203,1120,452);
+  for(let i=0;i<42;i++){
+    ctx.fillStyle='#bcdee6';ctx.fillRect((i*73)%1070-580,(i*67)%433-198,12+i%21,1.3);
+  }
+  for(const [r,color] of [[175,'#5c91bb'],[120,'#e6f1eb'],[67,'#e76568'],[22,'#fff4d4']]){
+    ctx.fillStyle=color;ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.fill();
+  }
+  ctx.strokeStyle='#45617d66';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(-600,0);ctx.lineTo(520,0);ctx.moveTo(0,-210);ctx.lineTo(0,260);ctx.stroke();ctx.restore();
+  function player(x,y,team){drawClubStone(ctx,310+x+.24*y,235+.085*x+.55*y-6,team,.43);}
+  player(-248+t*258,38*Math.sin(t*Math.PI)+t*7,'Red');player(0,80,'Blue');
+  ctx.restore();
+}
 async function sample(){
   reset();const current=revision;
   try{
@@ -212,7 +243,8 @@ async function sample(){
       stone(200,280,'#1454d2');
       if(practice)stone(-48+t*258,200+38*Math.sin(t*Math.PI)+t*7,'#ef222d');
       else {stone(200,130,'#ef222d');stone(60+t*170,200+t*12,'#ef222d');}
-      processFrame(frame,'Demo');if(performance.now()-startTime<4300)timer=setTimeout(animate,120);
+      processFrame(frame,'Demo');if(practice)paintPractice(t);
+      if(performance.now()-startTime<4300)timer=setTimeout(animate,120);
     }
     animate();
   }catch{if(current===revision)el('state').textContent='Sample frame unavailable.';}

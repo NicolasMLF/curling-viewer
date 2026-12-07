@@ -38,14 +38,7 @@ function drawCurlScene(ctx, team, seconds) {
     ctx.save();ctx.globalAlpha=1-impact;ctx.strokeStyle=gold;ctx.lineWidth=4;
     ctx.beginPath();ctx.ellipse(515,211,30+impact*145,8+impact*39,0,0,tau);ctx.stroke();ctx.restore();
   }
-  ctx.save();ctx.translate(p.x,p.y);
-  ctx.rotate((1-t)*-.23);oval(0,17,49,10,'#162946');oval(0,4,49,21,'#57647e');
-  oval(0,-3,48,20,'#adbbca');oval(0,-8,42,15,'#d3dee1');
-  oval(0,-12,30,10,accentDark);oval(0,-15,28,8,accent);
-  ctx.lineCap='round';ctx.lineWidth=8;ctx.strokeStyle=accent;
-  ctx.beginPath();ctx.moveTo(-16,-16);ctx.quadraticCurveTo(-27,-35,-8,-32);ctx.lineTo(15,-30);ctx.stroke();
-  for(const x of [-12,10])oval(x,2,3,4,ink);
-  ctx.lineWidth=2.5;ctx.strokeStyle=ink;ctx.beginPath();ctx.arc(0,2,6,.2,Math.PI-.2);ctx.stroke();ctx.restore();
+  drawClubStone(ctx,p.x,p.y,team,1,(1-t)*-.23);
   if(seconds>=1.15){
     const pop=clamp((seconds-1.15)/.32);
     const burst=clamp((seconds-1.15)/1.1);
@@ -61,4 +54,17 @@ function drawCurlScene(ctx, team, seconds) {
   ctx.fillStyle='#101936';ctx.fillRect(0,309,720,51);
   ctx.fillStyle=accent;ctx.fillRect(0,309,10,51);
   ctx.fillStyle='#fff';ctx.font='bold 23px system-ui';ctx.textAlign='left';ctx.fillText(team.toUpperCase()+' TEAM',25,343);
+}
+
+function drawClubStone(ctx,x,y,team,scale=1,tilt=0){
+  const ink="#162046",accent=team==="Blue"?"#4199ff":"#ff544f",accentDark=team==="Blue"?"#1549aa":"#a42949";
+  function oval(x,y,rx,ry,fill){ctx.fillStyle=fill;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,2*Math.PI);ctx.fill();}
+  ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);
+  ctx.rotate(tilt);oval(0,17,49,10,'#162946');oval(0,4,49,21,'#57647e');
+  oval(0,-3,48,20,'#adbbca');oval(0,-8,42,15,'#d3dee1');
+  oval(0,-12,30,10,accentDark);oval(0,-15,28,8,accent);
+  ctx.lineCap='round';ctx.lineWidth=8;ctx.strokeStyle=accent;
+  ctx.beginPath();ctx.moveTo(-16,-16);ctx.quadraticCurveTo(-27,-35,-8,-32);ctx.lineTo(15,-30);ctx.stroke();
+  for(const x of [-12,10])oval(x,2,3,4,ink);
+  ctx.lineWidth=2.5;ctx.strokeStyle=ink;ctx.beginPath();ctx.arc(0,2,6,.2,Math.PI-.2);ctx.stroke();ctx.restore();
 }
