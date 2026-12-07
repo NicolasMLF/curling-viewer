@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Curling Viewer</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef3f5;color:#172d3a;font:16px/1.45 system-ui,sans-serif}main{max-width:1250px;margin:auto;padding:24px}h1{letter-spacing:-.05em;margin:0;font-size:clamp(32px,5vw,60px)}h2{font-size:20px;margin:0 0 10px}p{margin:6px 0 14px}button,select,input{font:inherit;border:1px solid #71858d;border-radius:6px;padding:7px;background:white;color:inherit}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}#capture,#save{background:#144153;color:white}.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:16px 0}.grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(250px,1fr);gap:16px}aside,.panel{background:white;border-radius:12px;padding:18px}.frame{background:#172d3a;min-height:160px;display:grid;align-items:center;border-radius:6px;overflow:hidden;color:white;text-align:center}canvas,video{width:100%;display:block}canvas{cursor:crosshair;touch-action:manipulation}[hidden]{display:none!important}input[type=number]{width:90px}ol{padding-left:26px}li{padding:5px;font-variant-numeric:tabular-nums}small{color:#475e68}@media(max-width:720px){.grid{grid-template-columns:1fr}main{padding:14px}}
+</style></head><body><main><h1>Curling Viewer</h1>
+<p>Mount the webcam directly above the button, pointing straight down. Keep the house near the middle of the frame.</p>
+<div class="controls"><label>Camera <select id="devices"><option value="">Default camera</option></select></label><button id="start">Start camera</button><button id="capture" disabled>Freeze frame</button></div>
+<div class="grid"><section class="panel"><h2>House view</h2><div class="frame"><p id="empty">Camera preview</p><video hidden autoplay muted playsinline></video><canvas hidden aria-label="Frozen rink image. Tap to place a measurement point."></canvas></div>
+<p id="status" role="status">Start the camera and select your Logitech webcam.</p></section>
+<aside><h2>Measure this end</h2><label>Ring radius (cm) <input id="radius" type="number" min="0.1" step="any" value="" placeholder="cm"></label><p><small>Measure from the button centre to a known ring edge on this rink.</small></p>
+<label>Stone colour <select id="team"><option>Red</option><option>Blue</option></select></label>
+<ol id="ranking"></ol><div class="controls"><button id="undo" disabled>Undo point</button><button id="save" disabled>Save CSV</button><button id="photo" disabled>Save marked image</button></div>
+<small>Distances are estimates from the button centre to each marked stone centre. Use a physical measure for close calls.</small></aside></div></main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const video = document.querySelector('video');
+const canvas = document.querySelector('canvas');
+const ctx = canvas.getContext('2d');
+const frame = document.createElement('canvas');
+const points = [];
+let capturedAt = '';
+let stream;
+let ready = false;
+const status = message => { el('status').textContent = message; };
+const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
+const ringRadius = () => el('radius').valueAsNumber;
+const validRadius = () => Number.isFinite(ringRadius()) && ringRadius() >= 0.1;
+function rows() {
+  if (points.length < 3 || !validRadius()) return [];
+  const scale = ringRadius() / distance(points[0],points[1]);
+  return points.slice(2).map((p,i) => ({id:i+1,team:p.team,cm:distance(points[0],p)*scale})).sort((a,b)=>a.cm-b.cm);
+}
+function render() {
+  if (!capturedAt) return;
+  ctx.drawImage(frame,0,0);
+  const size = Math.max(5,canvas.width/125);
+  ctx.font = 'bold '+(size*2)+'px system-ui';
+  points.forEach((p,i) => {
+    ctx.fillStyle = i<2 ? '#18393e' : p.team==='Red' ? '#c12635' : '#164faa';
+    ctx.strokeStyle = 'white'; ctx.lineWidth = size/4;
+    ctx.beginPath(); ctx.arc(p.x,p.y,size,0,Math.PI*2); ctx.fill(); ctx.stroke();
+    const label = i===0?'Centre':i===1?'Radius':p.team+' '+(i-1);
+    ctx.strokeText(label,p.x+size,p.y-size); ctx.fillText(label,p.x+size,p.y-size);
+  });
+  const result = rows();
+  el('ranking').replaceChildren(...result.map(r=>{
+    const item=document.createElement('li');
+    item.textContent=r.team+' '+r.id+' · '+r.cm.toFixed(1)+' cm';
+    return item;
+  }));
+  el('undo').disabled = !points.length;
+  el('save').disabled = el('photo').disabled = !result.length;
+  status(!points.length?'Tap the centre of the button.':points.length===1?'Tap the edge of the ring whose radius you measured.':!validRadius()?'Enter the measured ring radius in centimetres.':'Select a colour, then tap the centre of each stone. Nearest stones appear first.');
+}
+function stopStream() {
+  stream?.getTracks().forEach(track=>track.stop());
+  stream=null; ready=false; video.srcObject=null; el('capture').disabled=true;
+}
+async function startCamera() {
+  el('start').disabled=el('devices').disabled=true;
+  stopStream();
+  const deviceId=el('devices').value;
+  try {
+    stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1920},height:{ideal:1080},...(deviceId?{deviceId:{exact:deviceId}}:{})},audio:false});
+    video.srcObject=stream;
+    await video.play();
+    const cameras=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+    el('devices').replaceChildren(...cameras.map((d,i)=>new Option(d.label||'Camera '+(i+1),d.deviceId)));
+    el('devices').value=stream.getVideoTracks()[0].getSettings().deviceId;
+    ready=true; el('capture').disabled=false; el('empty').hidden=true;
+    video.hidden=false; canvas.hidden=true;
+    status('Freeze the frame when the stones have stopped.');
+  } catch(error) {
+    stopStream(); video.hidden=true; canvas.hidden=!capturedAt; el('empty').hidden=!!capturedAt;
+    status('Camera unavailable. Check camera permission and connection, then open in Chrome on localhost or HTTPS. '+error.name);
+  } finally { el('start').disabled=el('devices').disabled=false; }
+}
+el('start').onclick=startCamera;
+el('devices').onchange=startCamera;
+el('capture').onclick=()=>{
+  if(!ready || !video.videoWidth || video.readyState<2) return;
+  if(points.length && !confirm('Replace this end? Save any measurements you want to keep first.')) return;
+  canvas.width=frame.width=video.videoWidth; canvas.height=frame.height=video.videoHeight;
+  frame.getContext('2d').drawImage(video,0,0);
+  capturedAt=new Date().toISOString(); points.length=0;
+  video.hidden=true; canvas.hidden=false; stopStream();
+  el('start').textContent='Preview next end'; render();
+};
+canvas.onclick=e=>{
+  const rect=canvas.getBoundingClientRect();
+  const p={x:(e.clientX-rect.left)*canvas.width/rect.width,y:(e.clientY-rect.top)*canvas.height/rect.height,team:el('team').value};
+  if(points.length===1 && distance(points[0],p)<2) {status('Tap a ring edge farther from the centre.');return;}
+  if(points.length>=2 && !validRadius()){el('radius').focus();return;}
+  points.push(p);render();
+};
+el('radius').oninput=render;
+el('undo').onclick=()=>{points.pop();render();};
+function download(url,extension){
+  const a=document.createElement('a');a.href=url;a.download='curling-'+capturedAt.replace(/:/g,'-')+'.'+extension;a.click();
+}
+el('save').onclick=()=>{
+  const lines=['captured_at,stone,colour,centre_distance_cm,ring_radius_cm',...rows().map(r=>[capturedAt,r.id,r.team,r.cm.toFixed(1),ringRadius()].join(','))];
+  const url=URL.createObjectURL(new Blob([lines.join('\r\n')+'\r\n'],{type:'text/csv'}));
+  download(url,'csv');setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+el('photo').onclick=()=>download(canvas.toDataURL('image/png'),'png');
+window.addEventListener('pagehide',stopStream);
+</script></body></html>
