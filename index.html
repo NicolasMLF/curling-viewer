@@ -13,7 +13,7 @@
 <output id="matchState" aria-live="polite"></output><details><summary>Scorecard</summary><ol id="history"></ol><button id="reopen">Undo last end</button> <button id="restart">New match</button></details></section>
 <p id="mount">Fix the webcam where the whole house is visible. For an angled view, identify four quarter-turn marks on one ring using two perpendicular lines through the button.</p>
 <section id="debugTools" class="panel" hidden><h2>Debug rink</h2><label>Test end <select id="scenario"><option value="red">Red scores two</option><option value="blue">Blue scores two</option><option value="tie">Equal distances</option><option value="blank">Empty house</option></select></label>
-<button id="loadDemo">Load frame</button> <button id="autoMark">Place reference marks</button><p id="reference"></p></section>
+<button id="loadDemo">Load frame</button> <button id="autoMark">Place reference marks</button> <button id="replay">Preview good curl</button><p id="reference"></p></section>
 <div class="controls" id="cameraTools"><label>Camera <select id="devices"><option value="">Default camera</option></select></label><button id="start">Start camera</button><button id="capture" disabled>Freeze frame</button></div>
 <div class="grid"><section class="panel"><h2>House view</h2><div class="frame"><p id="empty">Camera preview</p><video hidden autoplay muted playsinline></video><canvas hidden aria-label="Frozen rink image. Tap to place a measurement point."></canvas></div>
 <p id="status" role="status">Start the camera and select your Logitech webcam.</p></section>
@@ -21,6 +21,8 @@
 <label>Stone colour <select id="team"><option>Red</option><option>Blue</option></select></label>
 <ol id="ranking"></ol><div class="controls"><button id="undo" disabled>Undo point</button><button id="save" disabled>Save CSV</button><button id="photo" disabled>Save marked image</button></div>
 <small>Distances are estimates from the button centre to each marked stone centre. Use a physical measure for close calls.</small><div class="game-actions"><h2>Score this end</h2><p>Mark every stone touching the house. Leave out stones fully outside it.</p><p id="prediction" aria-live="polite"></p><button id="record" disabled>Record end</button></div></aside></div></main>
+<dialog id="celebration" aria-label="Good curl celebration" style="width:min(94vw,720px);border:0;padding:0;border-radius:12px;background:#101936;color:white"><canvas id="arcade" width="720" height="360" style="cursor:default"></canvas><div style="display:flex;align-items:center;justify-content:space-between;padding:8px 16px"><span id="shot"></span><button id="skip">Dismiss</button></div></dialog>
+<script src="celebration.js"></script>
 <script>
 'use strict';
 const el = id => document.getElementById(id);
@@ -209,6 +211,10 @@ canvas.onclick=e=>{
   if(angled() && points.length>=4 && !Number.isFinite(iceMap(points)(p))){status('Point outside the measurable plane. Check calibration.');return;}
   if(points.length>=anchors() && !validRadius()){el('radius').focus();return;}
   points.push(p);render();
+  if(points.length>anchors()){
+    const stone=rows().find(row=>row.id===points.length-anchors());
+    if(stone && stone.cm<=ringRadius()*.2 && !matchOver()) showCurl(stone.team,stone.cm);
+  }
 };
 el('radius').oninput=render;
 el('undo').onclick=()=>{points.pop();render();};
@@ -288,5 +294,22 @@ if(debug){
   el('modeLink').href=location.pathname;el('modeLink').textContent='Return to webcam';
   loadDebug();
 }
+let animationFrame=0, celebrationTimer=0;
+function showCurl(team,cm){
+  const dialog=el('celebration'), context=el('arcade').getContext('2d');
+  cancelAnimationFrame(animationFrame);clearTimeout(celebrationTimer);
+  el('shot').textContent=cm===null?'Celebration preview':cm.toFixed(1)+' cm from the button';
+  if(!dialog.open) dialog.showModal();
+  const start=performance.now(), reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function tick(now){
+    const elapsed=(now-start)/1000;
+    drawCurlScene(context,team,reduced?2.4:elapsed);
+    if(!reduced && elapsed<2.5 && dialog.open) animationFrame=requestAnimationFrame(tick);
+  }
+  tick(start);celebrationTimer=setTimeout(()=>dialog.close(),3200);
+}
+el('skip').onclick=()=>el('celebration').close();
+el('celebration').onclose=()=>{if(el('celebration').open)return;clearTimeout(celebrationTimer);cancelAnimationFrame(animationFrame);};
+el('replay').onclick=()=>showCurl(el('team').value,null);
 window.addEventListener('pagehide',stopStream);
 </script></body></html>
