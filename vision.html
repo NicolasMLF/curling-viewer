@@ -8,9 +8,9 @@
 <div class="team red"><span>Red</span><b id="r">0</b></div><div class="team blue"><span>Blue</span><b id="b">0</b></div><output id="total" class="small"></output>
 <output id="lying">Waiting for rink</output><ol id="ends"></ol>
 <div id="practicePanel" hidden><output id="zone" aria-live="polite"></output><button id="throw">↻ Replay practice end</button></div>
-<div id="cameraControls"><label>Camera <select id="device"><option value="">Default camera</option></select></label><button id="start">Start camera</button> <button id="stop" disabled>Stop camera</button><button id="demo">Replay moving shot</button></div>
+<div id="cameraControls"><p id="quickHint" role="status"></p><button id="redo" hidden>Recalibrate rink</button><label>Camera <select id="device"><option value="">Default camera</option></select></label><button id="start">Start camera</button> <button id="stop" disabled>Stop camera</button><button id="demo">Replay moving shot</button></div>
 </aside></div>
-<details class="camera-only"><summary>Camera setup &amp; calibration</summary><p>Keep the whole house visible and the webcam fixed. Capture the empty rink, then mark four successive quarter-turn positions on the outer ring.</p><button id="background" disabled>Capture empty background</button> <button id="calibrate" disabled>Mark four outer-ring points</button> <label>Stone diameter (% of house diameter) <input id="ratio" type="number" min="1" max="50" value="15"></label><p id="guide"></p>
+<details class="camera-only"><summary>Camera setup &amp; calibration</summary><p>Keep the whole house visible and the webcam fixed. With the rink empty, tap the middle of the button when the green outline follows the outer ring. If the outline is unreliable, capture the empty background here and mark four quarter-turn positions instead.</p><button id="background" disabled>Capture empty background</button> <button id="calibrate" disabled>Mark four outer-ring points</button> <label>Stone diameter (% of house diameter) <input id="ratio" type="number" min="1" max="50" value="15"></label><p id="guide"></p>
 <p>For a tape roll, place it on the screen after capture and click its colour in the video.</p><label>Tape team <select id="tapeTeam"><option>Red</option><option>Blue</option></select></label> <a href="target.html?empty" target="_blank" rel="noopener">Empty rink target</a><output id="tapeState"></output></details>
 <details><summary>Detection mask</summary><canvas id="mask" width="480" height="270"></canvas><p>Red and blue show matching pixels. Grey marks the pale band.</p></details>
 <footer><a href="./">Measurement viewer &amp; end recording</a><a href="https://worldcurling.org/wp-content/uploads/2026/10/Rules-of-Curling-2026.pdf">Curling rules</a></footer></main>
@@ -22,7 +22,21 @@ import {detectHouse,detectTape,chroma,findStones,frameMotion} from './vision.js'
 const el=id=>document.getElementById(id), video=document.querySelector('video');
 const view=el('view'), mask=el('mask'), ctx=view.getContext('2d',{willReadFrequently:true}), maskCtx=mask.getContext('2d');
 let stream=null, timer=0, revision=0;
-let raw=null, background=null, colour=null;
+let raw=null, background=null, colour=null, lastHouse=null, tee=null;
+let quickMessage='';
+function hint(message){
+  if(message!==quickMessage){el('quickHint').textContent=message;quickMessage=message;}
+}
+try{
+  const preferred=Number(localStorage.getItem('curling.stoneRatio'));
+  if(preferred>=1 && preferred<=50)el('ratio').value=preferred;
+}catch{}
+el('ratio').onchange=()=>{
+  const value=el('ratio').valueAsNumber;
+  if(value>=1 && value<=50)try{localStorage.setItem('curling.stoneRatio',String(value));}catch{}
+};
+el('redo').onclick=()=>{background=radial=tee=colour=null;picking=false;calibration=[];el('redo').hidden=true;};
+
 let motionReference=null, calibration=[], picking=false, radial=null, quietSince=0, lastFrameTime=0;
 const practice=new URLSearchParams(location.search).has('game');
 drawClubStone(el('mascot').getContext('2d'),58,43,'Red',1);
@@ -70,23 +84,31 @@ function totals(){
   el('total').textContent='Recorded match · Red '+red+' — Blue '+blue;
 }
 totals();window.addEventListener('storage',totals);
-el('calibrate').onclick=()=>{calibration=[];radial=null;picking=true;el('guide').textContent='Tap outer-ring quarter-turn mark 1 of 4.';};
+el('calibrate').onclick=()=>{tee=null;calibration=[];radial=null;picking=true;el('guide').textContent='Tap outer-ring quarter-turn mark 1 of 4.';};
 el('background').onclick=()=>{
   if(!raw || !stream)return;
   background=raw;colour=null;
   el('tapeState').textContent='Place the roll, then click its coloured tape in the live image.';
 };
 view.onclick=e=>{
-  if(!background || !raw)return;
+  if(!stream || !raw)return;
   const rect=view.getBoundingClientRect();
   const x=Math.min(raw.width-1,Math.floor((e.clientX-rect.left)*raw.width/rect.width));
   const y=Math.min(raw.height-1,Math.floor((e.clientY-rect.top)*raw.height/rect.height));
+  if(!radial && !picking && lastHouse){
+    const map=rimMap({x,y},lastHouse.edges);
+    if(!map){hint('Tap closer to the centre of the button.');return;}
+    radial=map;background=raw;tee={x,y};colour=null;el('redo').hidden=false;
+    hint('Rink ready · play a stone.');return;
+  }
+  if(!background)return;
   if(picking){
     calibration.push({x,y});
     if(calibration.length===4){
       radial=iceMap(calibration);picking=!radial;
       if(!radial)calibration=[];
     }
+    el('redo').hidden=!radial;
     el('guide').textContent=radial?'Calibrated. Keep the camera fixed.':'Tap outer-ring quarter-turn mark '+(calibration.length+1)+' of 4.';
     return;
   }
@@ -95,7 +117,7 @@ view.onclick=e=>{
   if(!colour)el('tapeState').textContent='Sample a more saturated patch of tape, away from glare and the centre hole.';
 };
 function reset(){
-  clearParty();awarded=false;
+  clearParty();awarded=false;lastHouse=tee=null;hint('');el('redo').hidden=true;
   if(practice){totals();el('zone').textContent='Red delivering';}
   motionReference=null;quietSince=lastFrameTime=0;calibration=[];radial=null;picking=false;
   el('lying').textContent='Waiting for rink';el('guide').textContent='Capture an empty background, then mark four quarter-turn positions.';el('calibrate').disabled=true;
@@ -123,6 +145,17 @@ function processFrame(source,label){
   if(stream && !background)el('tapeState').textContent='Remove the roll and capture the empty background.';
   const tape=background && colour ? detectTape(raw,background,colour) : null;
   const {labels,house}=detectHouse(image);
+  lastHouse=house;
+  if(stream){
+    if(picking)hint(el('guide').textContent);
+    else if(radial)hint('Rink ready · play a stone.');
+    else if(house)hint('Empty the house, then tap the centre of the button.');
+    else hint('Fit the whole empty house in view, or use manual calibration below.');
+  }
+  if(tee){
+    ctx.strokeStyle='#ffdc58';ctx.lineWidth=1.5;ctx.beginPath();
+    ctx.arc(tee.x,tee.y,5,0,Math.PI*2);ctx.stroke();
+  }
   const colors=[[19,32,39],[45,146,241],[235,75,76],[140,151,156]];
   const segmented=maskCtx.createImageData(view.width,view.height);
   for(let i=0;i<labels.length;i++){
@@ -146,7 +179,7 @@ function processFrame(source,label){
   }
   let situation=moving?'Movement detected':stopped?'Stopped':'Settling';
   const fraction=el('ratio').valueAsNumber/100;
-  if(!house) situation+=' · house unavailable';
+  if(!house && (!radial || !background)) situation+=' · house unavailable';
   else if(!radial || !background) situation+=' · calibrate for score';
   else if(!(fraction>=.01 && fraction<=.5)) situation+=' · enter stone diameter';
   else if(stopped || practice){

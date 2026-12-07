@@ -14,7 +14,7 @@
 <p id="mount">Fix the webcam where the whole house is visible. For an angled view, identify four quarter-turn marks on one ring using two perpendicular lines through the button.</p>
 <section id="debugTools" class="panel" hidden><h2>Debug rink</h2><label>Test end <select id="scenario"><option value="red">Red scores two</option><option value="blue">Blue scores two</option><option value="tie">Equal distances</option><option value="blank">Empty house</option></select></label>
 <button id="loadDemo">Load frame</button> <button id="autoMark">Place reference marks</button> <button id="replay">Preview good curl</button><p id="reference"></p></section>
-<div class="controls" id="cameraTools"><label>Camera <select id="devices"><option value="">Default camera</option></select></label><button id="start">Start camera</button><button id="capture" disabled>Freeze frame</button></div>
+<div class="controls" id="cameraTools"><label>Camera <select id="devices"><option value="">Default camera</option></select></label><button id="start">Start camera</button><button id="capture" disabled>Freeze frame</button><label><input id="reuse" type="checkbox" checked> Reuse marks with fixed camera</label></div>
 <div class="grid"><section class="panel"><h2>House view</h2><div class="frame"><p id="empty">Camera preview</p><video hidden autoplay muted playsinline></video><canvas hidden aria-label="Frozen rink image. Tap to place a measurement point."></canvas></div>
 <p id="status" role="status">Start the camera and select your Logitech webcam.</p></section>
 <aside><h2>Measure this end</h2><label>Camera angle <select id="angle"><option value="angled">Angled</option><option value="overhead">Straight above</option></select></label><br><label>Ring radius (cm) <input id="radius" type="number" min="0.1" step="any" value="" placeholder="cm"></label><p><small>Measure from the button centre to a known ring edge on this rink.</small></p>
@@ -34,6 +34,7 @@ const frame = document.createElement('canvas');
 const points = [];
 let capturedAt = '';
 let frameId = '';
+let previousDevice='';
 let stream;
 let ready = false;
 const status = message => { el('status').textContent = message; };
@@ -172,9 +173,15 @@ el('devices').onchange=startCamera;
 el('capture').onclick=()=>{
   if(!ready || !video.videoWidth || video.readyState<2) return;
   if(points.length && !confirm('Replace this end? Save any measurements you want to keep first.')) return;
+  const currentDevice=stream?.getVideoTracks()[0]?.getSettings().deviceId;
+  const reuse=el('reuse').checked && currentDevice && currentDevice===previousDevice &&
+    canvas.width===video.videoWidth && canvas.height===video.videoHeight && points.length>=anchors();
+  const reference=reuse?points.slice(0,anchors()):[];
+  previousDevice=currentDevice;
   canvas.width=frame.width=video.videoWidth; canvas.height=frame.height=video.videoHeight;
   frame.getContext('2d').drawImage(video,0,0);
   frameId=crypto.randomUUID(); capturedAt=new Date().toISOString(); points.length=0;
+  points.push(...reference);
   video.hidden=true; canvas.hidden=false; stopStream();
   el('start').textContent='Preview next end'; render();
 };

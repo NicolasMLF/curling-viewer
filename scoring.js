@@ -31,3 +31,35 @@ function lyingScore(stones) {
   const points=ordered.filter(s=>s.team===first && s.cm<limit-1e-8).length;
   return points?{team:first,points}:{team:'Blank',points:0};
 }
+
+// A projected circle and its known physical centre determine radial distance.
+// The centre and the two opposite rim intersections fix the 1D projectivity.
+function rimMap(centre,edges){
+  if(edges.length<48)return null;
+  const polygon=edges.map(p=>minus(p,centre));
+  function bounds(direction){
+    let near=Infinity,far=Infinity;
+    for(let i=0;i<polygon.length;i++){
+      const a=polygon[i], side=minus(polygon[(i+1)%polygon.length],a);
+      const divisor=cross(direction,side);
+      if(Math.abs(divisor)<1e-9)continue;
+      const u=cross(a,direction)/divisor;
+      if(u<0 || u>1)continue;
+      const t=cross(a,side)/divisor;
+      if(t>0)near=Math.min(near,t);else far=Math.min(far,-t);
+    }
+    return [near,far];
+  }
+  // Reject taps outside the rim or near its edge.
+  for(const axis of [{x:1,y:0},{x:0,y:1}]){
+    const [a,b]=bounds(axis);
+    if(!Number.isFinite(a+b) || Math.min(a,b)<5 || Math.min(a,b)/Math.max(a,b)<.2)return null;
+  }
+  return point=>{
+    const delta=minus(point,centre), d=Math.hypot(delta.x,delta.y);
+    if(d<1e-8)return 0;
+    const [a,b]=bounds({x:delta.x/d,y:delta.y/d});
+    const denominator=2*a*b+(a-b)*d;
+    return Number.isFinite(denominator) && denominator>0 ? d*(a+b)/denominator : Infinity;
+  };
+}
