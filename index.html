@@ -7,17 +7,17 @@
 .board{background:#102c3b;color:#fff;padding:clamp(16px,3vw,34px);border-radius:10px;margin:12px 0 20px}
 .matchline,.scoreline{display:flex;align-items:center;justify-content:space-between;gap:12px}.matchline{border-bottom:1px solid #49616c;padding-bottom:12px}.matchline h2{margin:0}.scoreline{padding:14px 0}.side{display:flex;align-items:center;gap:12px;font-weight:700}.total{font:750 clamp(44px,8vw,84px)/1 system-ui;font-variant-numeric:tabular-nums}.red,.blue{border-bottom:5px solid #ff726f}.blue{border-color:#63aeff}.board details{margin-top:10px}.board button{font-size:14px}.board ol{margin:6px 0}.board summary{cursor:pointer}.board output{font-weight:650}.game-actions{border-top:1px solid #ced9dd;margin-top:16px;padding-top:14px}#record{background:#144153;color:white}.scoreline b{font-size:clamp(14px,2.5vw,24px)}@media(prefers-reduced-motion:no-preference){button{transition:background-color .16s}button:enabled:hover{filter:brightness(.93)}.total.flash{animation:score .35s ease-out}@keyframes score{from{transform:scale(1.12)}to{transform:scale(1)}}}
 </style></head><body><main><h1>Curling Viewer</h1>
-<p><a id="modeLink" href="?debug=1">Open debug rink</a></p>
+<p><a id="modeLink" href="?debug=1">Open debug rink</a> · <a href="target.html" target="_blank" rel="noopener">Open camera target</a></p>
 <section class="board" aria-label="Match scoreboard"><div class="matchline"><h2>Match scoreboard</h2><span id="endLabel"></span></div>
 <div class="scoreline"><div class="side red"><b>Red</b><span class="total" id="redTotal">0</span></div><div class="side blue"><span class="total" id="blueTotal">0</span><b>Blue</b></div></div>
 <output id="matchState" aria-live="polite"></output><details><summary>Scorecard</summary><ol id="history"></ol><button id="reopen">Undo last end</button> <button id="restart">New match</button></details></section>
-<p id="mount">Mount the webcam directly above the button, pointing straight down. Keep the house near the middle of the frame.</p>
+<p id="mount">Fix the webcam where the whole house is visible. For an angled view, identify four quarter-turn marks on one ring using two perpendicular lines through the button.</p>
 <section id="debugTools" class="panel" hidden><h2>Debug rink</h2><label>Test end <select id="scenario"><option value="red">Red scores two</option><option value="blue">Blue scores two</option><option value="tie">Equal distances</option><option value="blank">Empty house</option></select></label>
 <button id="loadDemo">Load frame</button> <button id="autoMark">Place reference marks</button><p id="reference"></p></section>
 <div class="controls" id="cameraTools"><label>Camera <select id="devices"><option value="">Default camera</option></select></label><button id="start">Start camera</button><button id="capture" disabled>Freeze frame</button></div>
 <div class="grid"><section class="panel"><h2>House view</h2><div class="frame"><p id="empty">Camera preview</p><video hidden autoplay muted playsinline></video><canvas hidden aria-label="Frozen rink image. Tap to place a measurement point."></canvas></div>
 <p id="status" role="status">Start the camera and select your Logitech webcam.</p></section>
-<aside><h2>Measure this end</h2><label>Ring radius (cm) <input id="radius" type="number" min="0.1" step="any" value="" placeholder="cm"></label><p><small>Measure from the button centre to a known ring edge on this rink.</small></p>
+<aside><h2>Measure this end</h2><label>Camera angle <select id="angle"><option value="angled">Angled</option><option value="overhead">Straight above</option></select></label><br><label>Ring radius (cm) <input id="radius" type="number" min="0.1" step="any" value="" placeholder="cm"></label><p><small>Measure from the button centre to a known ring edge on this rink.</small></p>
 <label>Stone colour <select id="team"><option>Red</option><option>Blue</option></select></label>
 <ol id="ranking"></ol><div class="controls"><button id="undo" disabled>Undo point</button><button id="save" disabled>Save CSV</button><button id="photo" disabled>Save marked image</button></div>
 <small>Distances are estimates from the button centre to each marked stone centre. Use a physical measure for close calls.</small><div class="game-actions"><h2>Score this end</h2><p>Mark every stone touching the house. Leave out stones fully outside it.</p><p id="prediction" aria-live="polite"></p><button id="record" disabled>Record end</button></div></aside></div></main>
@@ -37,10 +37,35 @@ const status = message => { el('status').textContent = message; };
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
 const ringRadius = () => el('radius').valueAsNumber;
 const validRadius = () => Number.isFinite(ringRadius()) && ringRadius() >= 0.1;
+const angled = () => el('angle').value === 'angled';
+const anchors = () => angled() ? 4 : 2;
+const cross = (a,b) => a.x*b.y-a.y*b.x;
+const minus = (a,b) => ({x:a.x-b.x,y:a.y-b.y});
+// In the basis of the two projected rink axes, the diagonal intersection
+// is the button. The two division ratios determine perspective foreshortening.
+function iceMap(marks) {
+  const [east,south,west,north] = marks;
+  const horizontal = minus(west,east), vertical = minus(north,south);
+  const offset = minus(south,east);
+  const determinant = cross(horizontal,vertical);
+  if(Math.abs(determinant) < 16) return null;
+  const t = cross(offset,vertical)/determinant, u = cross(offset,horizontal)/determinant;
+  if(Math.min(t,u,1-t,1-u) < 0.02) return null;
+  const centre = {x:east.x+t*horizontal.x,y:east.y+t*horizontal.y};
+  const axisX=minus(east,centre), axisY=minus(south,centre);
+  const basis=cross(axisX,axisY);
+  return point => {
+    const delta=minus(point,centre);
+    const x=cross(delta,axisY)/basis/(2*(1-t));
+    const y=cross(axisX,delta)/basis/(2*(1-u));
+    const depth=1-(1-2*t)*x-(1-2*u)*y;
+    return depth>1e-6 ? Math.hypot(x,y)/depth : Infinity;
+  };
+}
 function rows() {
-  if (points.length < 3 || !validRadius()) return [];
-  const scale = ringRadius() / distance(points[0],points[1]);
-  return points.slice(2).map((p,i) => ({id:i+1,team:p.team,cm:distance(points[0],p)*scale})).sort((a,b)=>a.cm-b.cm);
+  if(points.length<=anchors() || !validRadius()) return [];
+  const radial = angled() ? iceMap(points) : p=>distance(points[0],p)/distance(points[0],points[1]);
+  return points.slice(anchors()).map((p,i)=>({id:i+1,team:p.team,cm:ringRadius()*radial(p)})).sort((a,b)=>a.cm-b.cm);
 }
 const debug = new URLSearchParams(location.search).get('debug') === '1';
 const storageKey = debug ? 'curling-viewer.debug.v1' : 'curling-viewer.match.v1';
@@ -88,9 +113,10 @@ function drawMatch() {
   el('reopen').disabled = el('restart').disabled = !ends.length;
   const locked = recorded();
   el('autoMark').disabled = locked || !capturedAt;
-  el('record').disabled = matchOver() || locked || !capturedAt || canvas.hidden || points.length < 2 || !validRadius();
+  el('record').disabled = matchOver() || locked || !capturedAt || canvas.hidden || points.length < anchors() || !validRadius();
   el('prediction').textContent = locked ? 'End recorded.' : el('record').disabled ? '' : scoreText(outcome());
   el('radius').disabled = el('team').disabled = locked;
+  el('angle').disabled = locked && !debug;
   el('undo').disabled = locked || !points.length;
 }
 el('record').onclick = () => {
@@ -121,10 +147,10 @@ function render() {
   const size = Math.max(5,canvas.width/125);
   ctx.font = 'bold '+(size*2)+'px system-ui';
   points.forEach((p,i) => {
-    ctx.fillStyle = i<2 ? '#18393e' : p.team==='Red' ? '#c12635' : '#164faa';
+    ctx.fillStyle = i<anchors() ? '#18393e' : p.team==='Red' ? '#c12635' : '#164faa';
     ctx.strokeStyle = 'white'; ctx.lineWidth = size/4;
     ctx.beginPath(); ctx.arc(p.x,p.y,size,0,Math.PI*2); ctx.fill(); ctx.stroke();
-    const label = i===0?'Centre':i===1?'Radius':p.team+' '+(i-1);
+    const label = i<anchors() ? (angled()?'Mark '+(i+1):['Centre','Radius'][i]) : p.team+' '+(i-anchors()+1);
     ctx.strokeText(label,p.x+size,p.y-size); ctx.fillText(label,p.x+size,p.y-size);
   });
   const result = rows();
@@ -137,7 +163,8 @@ function render() {
   el('save').disabled = el('photo').disabled = !result.length;
   drawMatch();
   if(recorded()){status(debug ? 'End recorded. Load another debug frame to continue.' : 'End recorded. Preview the next end or export this frame.');return;}
-  status(!points.length?'Tap the centre of the button.':points.length===1?'Tap the edge of the ring whose radius you measured.':!validRadius()?'Enter the measured ring radius in centimetres.':'Select a colour, then tap the centre of each stone. Nearest stones appear first.');
+  const prompts = angled() ? ['Tap mark 1 where a rink line crosses the measured ring.', 'Follow the ring to the next quarter-turn mark on the perpendicular line.', 'Tap mark 3 opposite mark 1 on the same rink line.', 'Tap mark 4 opposite mark 2.'] : ['Tap the centre of the button.', 'Tap the measured ring edge.'];
+  status(prompts[points.length] || (!validRadius() ? 'Enter the measured ring radius in centimetres.' : 'Select a colour and tap the ice-plane position beneath each stone centre.'));
 }
 function stopStream() {
   stream?.getTracks().forEach(track=>track.stop());
@@ -177,8 +204,10 @@ canvas.onclick=e=>{
   if(recorded()) return;
   const rect=canvas.getBoundingClientRect();
   const p={x:(e.clientX-rect.left)*canvas.width/rect.width,y:(e.clientY-rect.top)*canvas.height/rect.height,team:el('team').value};
-  if(points.length===1 && distance(points[0],p)<2) {status('Tap a ring edge farther from the centre.');return;}
-  if(points.length>=2 && !validRadius()){el('radius').focus();return;}
+  if(!angled() && points.length===1 && distance(points[0],p)<2) {status('Tap a ring edge farther from the centre.');return;}
+  if(angled() && points.length===3 && !iceMap([...points,p])){status('Invalid quadrilateral. Check the four marks follow the ring in order. Use Undo point to correct earlier marks.');return;}
+  if(angled() && points.length>=4 && !Number.isFinite(iceMap(points)(p))){status('Point outside the measurable plane. Check calibration.');return;}
+  if(points.length>=anchors() && !validRadius()){el('radius').focus();return;}
   points.push(p);render();
 };
 el('radius').oninput=render;
@@ -203,18 +232,36 @@ let layout = [];
 function disc(context,x,y,r,color) {
   context.fillStyle=color; context.beginPath(); context.arc(x,y,r,0,Math.PI*2); context.fill();
 }
+function debugPixel(x,y) {
+  const depth=angled() ? 1-y/400 : 1;
+  return {x:400+(2*x+(angled()?0.32*y:0))/depth,y:240+(angled()?1:2)*y/depth};
+}
+const rinkMarks=[[100,0],[0,100],[-100,0],[0,-100]];
+function drawRing(surface,r,color) {
+  surface.beginPath();
+  for(let i=0;i<=120;i++){
+    const angle=i*Math.PI/60, p=debugPixel(r*Math.cos(angle),r*Math.sin(angle));
+    if(i===0) surface.moveTo(p.x,p.y); else surface.lineTo(p.x,p.y);
+  }
+  surface.closePath();surface.fillStyle=color;surface.fill();
+}
 function loadDebug() {
   if(points.length && !recorded() && !confirm('Replace the current debug markings?')) return;
   layout = layouts[el('scenario').value];
   canvas.width=frame.width=800; canvas.height=frame.height=480;
   const surface=frame.getContext('2d');
   surface.fillStyle='#e7f2f4';surface.fillRect(0,0,800,480);
-  for(const [r,color] of [[200,'#608ba4'],[140,'#f7fcff'],[80,'#ba6466'],[25,'#fafafa']]) disc(surface,400,240,r,color);
+  for(const [r,color] of [[100,'#608ba4'],[70,'#f7fcff'],[40,'#ba6466'],[12.5,'#fafafa']]) drawRing(surface,r,color);
   disc(surface,400,240,3,'#152d36');
+  if(angled()) rinkMarks.forEach(([x,y],i)=>{
+    const mark=debugPixel(x,y);disc(surface,mark.x,mark.y,4,'#172d3a');
+    surface.fillStyle='#172d3a';surface.font='bold 15px system-ui';surface.fillText(String(i+1),mark.x+6,mark.y-5);
+  });
   for(const [x,y,team] of layout) {
-    disc(surface,400+x*2,240+y*2,16,'#344750');
-    disc(surface,400+x*2,240+y*2,11,team==='Red'?'#de3738':'#2264d2');
-    disc(surface,400+x*2,240+y*2,2,'#fff');
+    const p=debugPixel(x,y);
+    disc(surface,p.x,p.y,16,'#344750');
+    disc(surface,p.x,p.y,11,team==='Red'?'#de3738':'#2264d2');
+    disc(surface,p.x,p.y,2,'#fff');
   }
   frameId=crypto.randomUUID(); capturedAt=new Date().toISOString(); points.length=0;
   el('empty').hidden=true; canvas.hidden=false; el('radius').value='100';
@@ -225,8 +272,16 @@ el('loadDemo').onclick=loadDebug;
 el('autoMark').onclick=()=>{
   if(recorded() || !capturedAt) return;
   if(points.length && !confirm('Replace your marks with reference positions?')) return;
-  points.splice(0,points.length,{x:400,y:240},{x:600,y:240},...layout.map(([x,y,team])=>({x:400+x*2,y:240+y*2,team})));
+  const refs=angled()?rinkMarks:[[0,0],[100,0]];
+  points.splice(0,points.length,...refs.map(([x,y])=>debugPixel(x,y)),...layout.map(([x,y,team])=>({...debugPixel(x,y),team})));
   el('radius').value='100';render();
+};
+el('angle').onchange=()=>{
+  if(points.length && !recorded() && !confirm('Clear marks to switch camera angle?')){
+    el('angle').value=angled()?'overhead':'angled';return;
+  }
+  points.length=0;
+  if(debug) loadDebug(); else render();
 };
 if(debug){
   el('debugTools').hidden=false;el('mount').hidden=el('cameraTools').hidden=true;
