@@ -9,3 +9,15 @@ Measure a frozen end with a Logitech USB webcam in a desktop browser. The viewer
 5. Save the CSV and marked image before starting another end or closing the tab.
 
 Colour and stone position are operator-marked. The viewer applies a single centimetres-per-pixel scale to centre-to-centre distances. Check against a known distance in both axes. A tilted camera, lens distortion, stone height or imprecise clicks can change the ranking. Use a physical measure for close calls.
+
+## Play a match
+
+Play six ends, then extra ends while tied. The scorecard stays in this browser after a reload. A frozen image and its marks last until you replace the frame or close the tab.
+
+Mark only stones touching the house, including any biting its outer edge. The team nearest the button scores one point for each stone closer than the other team's nearest. Distances tied at the displayed tenth of a centimetre do not count toward either team's points. Confirm close measurements physically before recording. For an empty house, calibrate the frame and record a blank end.
+
+**Record end** adds the result to the scoreboard. Expand **Scorecard** to undo the last end or start a fresh match.
+
+## Debug rink
+
+Open **Open debug rink** or visit http://localhost:8000/?debug=1. Choose a scenario and click **Load frame**. Tap the centre, outer ring edge and stone centres to compare your measurements with the listed reference distances, or use **Place reference marks** to exercise scoring and exports at the exact positions. The debug scorecard has separate browser storage.

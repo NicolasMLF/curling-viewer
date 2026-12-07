@@ -3,15 +3,24 @@
 <title>Curling Viewer</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#eef3f5;color:#172d3a;font:16px/1.45 system-ui,sans-serif}main{max-width:1250px;margin:auto;padding:24px}h1{letter-spacing:-.05em;margin:0;font-size:clamp(32px,5vw,60px)}h2{font-size:20px;margin:0 0 10px}p{margin:6px 0 14px}button,select,input{font:inherit;border:1px solid #71858d;border-radius:6px;padding:7px;background:white;color:inherit}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}#capture,#save{background:#144153;color:white}.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:16px 0}.grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(250px,1fr);gap:16px}aside,.panel{background:white;border-radius:12px;padding:18px}.frame{background:#172d3a;min-height:160px;display:grid;align-items:center;border-radius:6px;overflow:hidden;color:white;text-align:center}canvas,video{width:100%;display:block}canvas{cursor:crosshair;touch-action:manipulation}[hidden]{display:none!important}input[type=number]{width:90px}ol{padding-left:26px}li{padding:5px;font-variant-numeric:tabular-nums}small{color:#475e68}@media(max-width:720px){.grid{grid-template-columns:1fr}main{padding:14px}}
+
+.board{background:#102c3b;color:#fff;padding:clamp(16px,3vw,34px);border-radius:10px;margin:12px 0 20px}
+.matchline,.scoreline{display:flex;align-items:center;justify-content:space-between;gap:12px}.matchline{border-bottom:1px solid #49616c;padding-bottom:12px}.matchline h2{margin:0}.scoreline{padding:14px 0}.side{display:flex;align-items:center;gap:12px;font-weight:700}.total{font:750 clamp(44px,8vw,84px)/1 system-ui;font-variant-numeric:tabular-nums}.red,.blue{border-bottom:5px solid #ff726f}.blue{border-color:#63aeff}.board details{margin-top:10px}.board button{font-size:14px}.board ol{margin:6px 0}.board summary{cursor:pointer}.board output{font-weight:650}.game-actions{border-top:1px solid #ced9dd;margin-top:16px;padding-top:14px}#record{background:#144153;color:white}.scoreline b{font-size:clamp(14px,2.5vw,24px)}@media(prefers-reduced-motion:no-preference){button{transition:background-color .16s}button:enabled:hover{filter:brightness(.93)}.total.flash{animation:score .35s ease-out}@keyframes score{from{transform:scale(1.12)}to{transform:scale(1)}}}
 </style></head><body><main><h1>Curling Viewer</h1>
-<p>Mount the webcam directly above the button, pointing straight down. Keep the house near the middle of the frame.</p>
-<div class="controls"><label>Camera <select id="devices"><option value="">Default camera</option></select></label><button id="start">Start camera</button><button id="capture" disabled>Freeze frame</button></div>
+<p><a id="modeLink" href="?debug=1">Open debug rink</a></p>
+<section class="board" aria-label="Match scoreboard"><div class="matchline"><h2>Match scoreboard</h2><span id="endLabel"></span></div>
+<div class="scoreline"><div class="side red"><b>Red</b><span class="total" id="redTotal">0</span></div><div class="side blue"><span class="total" id="blueTotal">0</span><b>Blue</b></div></div>
+<output id="matchState" aria-live="polite"></output><details><summary>Scorecard</summary><ol id="history"></ol><button id="reopen">Undo last end</button> <button id="restart">New match</button></details></section>
+<p id="mount">Mount the webcam directly above the button, pointing straight down. Keep the house near the middle of the frame.</p>
+<section id="debugTools" class="panel" hidden><h2>Debug rink</h2><label>Test end <select id="scenario"><option value="red">Red scores two</option><option value="blue">Blue scores two</option><option value="tie">Equal distances</option><option value="blank">Empty house</option></select></label>
+<button id="loadDemo">Load frame</button> <button id="autoMark">Place reference marks</button><p id="reference"></p></section>
+<div class="controls" id="cameraTools"><label>Camera <select id="devices"><option value="">Default camera</option></select></label><button id="start">Start camera</button><button id="capture" disabled>Freeze frame</button></div>
 <div class="grid"><section class="panel"><h2>House view</h2><div class="frame"><p id="empty">Camera preview</p><video hidden autoplay muted playsinline></video><canvas hidden aria-label="Frozen rink image. Tap to place a measurement point."></canvas></div>
 <p id="status" role="status">Start the camera and select your Logitech webcam.</p></section>
 <aside><h2>Measure this end</h2><label>Ring radius (cm) <input id="radius" type="number" min="0.1" step="any" value="" placeholder="cm"></label><p><small>Measure from the button centre to a known ring edge on this rink.</small></p>
 <label>Stone colour <select id="team"><option>Red</option><option>Blue</option></select></label>
 <ol id="ranking"></ol><div class="controls"><button id="undo" disabled>Undo point</button><button id="save" disabled>Save CSV</button><button id="photo" disabled>Save marked image</button></div>
-<small>Distances are estimates from the button centre to each marked stone centre. Use a physical measure for close calls.</small></aside></div></main>
+<small>Distances are estimates from the button centre to each marked stone centre. Use a physical measure for close calls.</small><div class="game-actions"><h2>Score this end</h2><p>Mark every stone touching the house. Leave out stones fully outside it.</p><p id="prediction" aria-live="polite"></p><button id="record" disabled>Record end</button></div></aside></div></main>
 <script>
 'use strict';
 const el = id => document.getElementById(id);
@@ -21,6 +30,7 @@ const ctx = canvas.getContext('2d');
 const frame = document.createElement('canvas');
 const points = [];
 let capturedAt = '';
+let frameId = '';
 let stream;
 let ready = false;
 const status = message => { el('status').textContent = message; };
@@ -32,6 +42,79 @@ function rows() {
   const scale = ringRadius() / distance(points[0],points[1]);
   return points.slice(2).map((p,i) => ({id:i+1,team:p.team,cm:distance(points[0],p)*scale})).sort((a,b)=>a.cm-b.cm);
 }
+const debug = new URLSearchParams(location.search).get('debug') === '1';
+const storageKey = debug ? 'curling-viewer.debug.v1' : 'curling-viewer.match.v1';
+let ends = [];
+let storageWarning = '';
+try {
+  const saved = JSON.parse(localStorage.getItem(storageKey) || '[]');
+  if (!Array.isArray(saved) || !saved.every(e => e && typeof e.frame === 'string' &&
+    ['Red','Blue','Blank'].includes(e.team) && Number.isSafeInteger(e.points) && e.points >= 0)) throw Error();
+  ends = saved;
+} catch { storageWarning = ' Previous scorecard unavailable.'; }
+function persist() {
+  try { localStorage.setItem(storageKey, JSON.stringify(ends)); storageWarning = ''; }
+  catch { storageWarning = ' Scores will last only until this tab closes.'; }
+}
+function total(team) {
+  return ends.reduce((sum,e) => sum + (e.team === team ? e.points : 0), 0);
+}
+function matchOver() { return ends.length >= 6 && total('Red') !== total('Blue'); }
+function recorded() { return ends.some(e => e.frame === frameId); }
+function outcome() {
+  const stones = rows();
+  if (!stones.length) return {team:'Blank',points:0};
+  const first = stones[0].team;
+  const rival = stones.find(s => s.team !== first);
+  const cutoff = rival ? Math.round(rival.cm * 10) : Infinity;
+  const count = stones.filter(s => s.team === first && Math.round(s.cm * 10) < cutoff).length;
+  return count ? {team:first,points:count} : {team:'Blank',points:0};
+}
+function scoreText(end) {
+  return end.team === 'Blank' ? 'Blank end' : end.team + ' scores ' + end.points;
+}
+function drawMatch() {
+  const red = total('Red'), blue = total('Blue');
+  const leader = red > blue ? 'Red' : 'Blue';
+  el('redTotal').textContent = red;
+  el('blueTotal').textContent = blue;
+  el('endLabel').textContent = matchOver() ? 'Final' : ends.length >= 6 ? 'Extra end ' + (ends.length-5) : 'End ' + (ends.length+1) + ' of 6';
+  el('matchState').textContent = (matchOver() ? leader + ' wins the match' : !ends.length ? 'First end to play' : red === blue ? 'Match tied' : leader + ' leads by ' + Math.abs(red-blue)) + storageWarning;
+  el('history').replaceChildren(...ends.map(end => {
+    const row = document.createElement('li');
+    row.textContent = scoreText(end);
+    return row;
+  }));
+  el('reopen').disabled = el('restart').disabled = !ends.length;
+  const locked = recorded();
+  el('autoMark').disabled = locked || !capturedAt;
+  el('record').disabled = matchOver() || locked || !capturedAt || canvas.hidden || points.length < 2 || !validRadius();
+  el('prediction').textContent = locked ? 'End recorded.' : el('record').disabled ? '' : scoreText(outcome());
+  el('radius').disabled = el('team').disabled = locked;
+  el('undo').disabled = locked || !points.length;
+}
+el('record').onclick = () => {
+  if (el('record').disabled) return;
+  const end = outcome();
+  if (!confirm(scoreText(end) + '. Record this result?')) return;
+  ends.push({...end,frame:frameId});
+  persist(); drawMatch();
+  const digit = el(end.team === 'Blue' ? 'blueTotal' : 'redTotal');
+  if(end.points){digit.classList.remove('flash'); void digit.offsetWidth; digit.classList.add('flash');}
+};
+el('reopen').onclick = () => {
+  if (ends.length && confirm('Remove the last end from the scorecard?')) {
+    ends.pop(); persist(); drawMatch();
+  }
+};
+el('restart').onclick = () => {
+  if (!confirm('Clear the scorecard and start a new six-end match?')) return;
+  ends = []; capturedAt = ''; points.length = 0;
+  canvas.hidden = true; el('empty').hidden = !video.hidden;
+  el('ranking').replaceChildren(); el('save').disabled = el('photo').disabled = true;
+  persist(); drawMatch(); if(debug) loadDebug(); else status('Freeze a new frame to measure the first end.');
+};
+drawMatch();
 function render() {
   if (!capturedAt) return;
   ctx.drawImage(frame,0,0);
@@ -52,6 +135,8 @@ function render() {
   }));
   el('undo').disabled = !points.length;
   el('save').disabled = el('photo').disabled = !result.length;
+  drawMatch();
+  if(recorded()){status(debug ? 'End recorded. Load another debug frame to continue.' : 'End recorded. Preview the next end or export this frame.');return;}
   status(!points.length?'Tap the centre of the button.':points.length===1?'Tap the edge of the ring whose radius you measured.':!validRadius()?'Enter the measured ring radius in centimetres.':'Select a colour, then tap the centre of each stone. Nearest stones appear first.');
 }
 function stopStream() {
@@ -75,7 +160,7 @@ async function startCamera() {
   } catch(error) {
     stopStream(); video.hidden=true; canvas.hidden=!capturedAt; el('empty').hidden=!!capturedAt;
     status('Camera unavailable. Check camera permission and connection, then open in Chrome on localhost or HTTPS. '+error.name);
-  } finally { el('start').disabled=el('devices').disabled=false; }
+  } finally { drawMatch(); el('start').disabled=el('devices').disabled=false; }
 }
 el('start').onclick=startCamera;
 el('devices').onchange=startCamera;
@@ -84,11 +169,12 @@ el('capture').onclick=()=>{
   if(points.length && !confirm('Replace this end? Save any measurements you want to keep first.')) return;
   canvas.width=frame.width=video.videoWidth; canvas.height=frame.height=video.videoHeight;
   frame.getContext('2d').drawImage(video,0,0);
-  capturedAt=new Date().toISOString(); points.length=0;
+  frameId=crypto.randomUUID(); capturedAt=new Date().toISOString(); points.length=0;
   video.hidden=true; canvas.hidden=false; stopStream();
   el('start').textContent='Preview next end'; render();
 };
 canvas.onclick=e=>{
+  if(recorded()) return;
   const rect=canvas.getBoundingClientRect();
   const p={x:(e.clientX-rect.left)*canvas.width/rect.width,y:(e.clientY-rect.top)*canvas.height/rect.height,team:el('team').value};
   if(points.length===1 && distance(points[0],p)<2) {status('Tap a ring edge farther from the centre.');return;}
@@ -106,5 +192,46 @@ el('save').onclick=()=>{
   download(url,'csv');setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 el('photo').onclick=()=>download(canvas.toDataURL('image/png'),'png');
+// Debug frames and webcam frames share calibration, ranking, export and scoring.
+const layouts = {
+  red: [[30,0,'Red'],[0,50,'Red'],[-70,0,'Blue']],
+  blue: [[0,-20,'Blue'],[-40,0,'Blue'],[0,60,'Red']],
+  tie: [[50,0,'Red'],[-50,0,'Blue']],
+  blank: []
+};
+let layout = [];
+function disc(context,x,y,r,color) {
+  context.fillStyle=color; context.beginPath(); context.arc(x,y,r,0,Math.PI*2); context.fill();
+}
+function loadDebug() {
+  if(points.length && !recorded() && !confirm('Replace the current debug markings?')) return;
+  layout = layouts[el('scenario').value];
+  canvas.width=frame.width=800; canvas.height=frame.height=480;
+  const surface=frame.getContext('2d');
+  surface.fillStyle='#e7f2f4';surface.fillRect(0,0,800,480);
+  for(const [r,color] of [[200,'#608ba4'],[140,'#f7fcff'],[80,'#ba6466'],[25,'#fafafa']]) disc(surface,400,240,r,color);
+  disc(surface,400,240,3,'#152d36');
+  for(const [x,y,team] of layout) {
+    disc(surface,400+x*2,240+y*2,16,'#344750');
+    disc(surface,400+x*2,240+y*2,11,team==='Red'?'#de3738':'#2264d2');
+    disc(surface,400+x*2,240+y*2,2,'#fff');
+  }
+  frameId=crypto.randomUUID(); capturedAt=new Date().toISOString(); points.length=0;
+  el('empty').hidden=true; canvas.hidden=false; el('radius').value='100';
+  el('reference').textContent='Outer ring radius 100 cm. '+(layout.map(([x,y,t])=>t+' '+Math.hypot(x,y)+' cm').join(' · ') || 'No stones in play.');
+  render();
+}
+el('loadDemo').onclick=loadDebug;
+el('autoMark').onclick=()=>{
+  if(recorded() || !capturedAt) return;
+  if(points.length && !confirm('Replace your marks with reference positions?')) return;
+  points.splice(0,points.length,{x:400,y:240},{x:600,y:240},...layout.map(([x,y,team])=>({x:400+x*2,y:240+y*2,team})));
+  el('radius').value='100';render();
+};
+if(debug){
+  el('debugTools').hidden=false;el('mount').hidden=el('cameraTools').hidden=true;
+  el('modeLink').href=location.pathname;el('modeLink').textContent='Return to webcam';
+  loadDebug();
+}
 window.addEventListener('pagehide',stopStream);
 </script></body></html>
